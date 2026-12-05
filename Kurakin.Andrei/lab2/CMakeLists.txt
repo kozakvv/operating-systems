@@ -1,0 +1,92 @@
+cmake_minimum_required(VERSION 3.16)
+project(chat LANGUAGES C CXX)
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Linux is required")
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(CHAT_CONSOLE_ONLY "Build without Qt for CI and terminal testing" OFF)
+if(NOT CHAT_CONSOLE_ONLY)
+    set(CMAKE_AUTOMOC ON)
+    find_package(Qt6 COMPONENTS Widgets Test QUIET)
+    if(Qt6_FOUND)
+        set(CHAT_QT_WIDGETS Qt6::Widgets)
+        set(CHAT_QT_TEST Qt6::Test)
+    else()
+        find_package(Qt5 COMPONENTS Widgets Test QUIET)
+        if(Qt5_FOUND)
+            set(CHAT_QT_WIDGETS Qt5::Widgets)
+            set(CHAT_QT_TEST Qt5::Test)
+        else()
+            message(FATAL_ERROR "Install qt6-base-dev or qtbase5-dev for Qt GUI/tests, or use CHAT_CONSOLE_ONLY=1")
+        endif()
+    endif()
+endif()
+
+find_package(Threads REQUIRED)
+
+file(GLOB ALL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.cpp" "${CMAKE_SOURCE_DIR}/src/*.c")
+file(GLOB TRANSPORT_CPP CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/conn_*.cpp")
+set(COMMON_SOURCES ${ALL_SOURCES})
+list(REMOVE_ITEM COMMON_SOURCES
+    "${CMAKE_SOURCE_DIR}/src/host.cpp"
+    "${CMAKE_SOURCE_DIR}/src/client.cpp"
+    "${CMAKE_SOURCE_DIR}/src/gui.cpp")
+foreach(transport_file IN LISTS TRANSPORT_CPP)
+    list(REMOVE_ITEM COMMON_SOURCES "${transport_file}")
+endforeach()
+if(NOT CHAT_CONSOLE_ONLY)
+    list(APPEND COMMON_SOURCES "${CMAKE_SOURCE_DIR}/src/gui.cpp")
+endif()
+
+foreach(transport_file IN LISTS TRANSPORT_CPP)
+    get_filename_component(transport_name "${transport_file}" NAME_WE)
+    string(REGEX REPLACE "^conn_" "" type_code "${transport_name}")
+    foreach(role IN ITEMS host client)
+        add_executable(${role}_${type_code}
+            "${CMAKE_SOURCE_DIR}/src/${role}.cpp"
+            ${COMMON_SOURCES}
+            "${transport_file}")
+        target_include_directories(${role}_${type_code} PRIVATE "${CMAKE_SOURCE_DIR}/src")
+        target_compile_options(${role}_${type_code} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        target_compile_definitions(${role}_${type_code} PRIVATE CHAT_TRANSPORT_NAME="${type_code}")
+        target_link_libraries(${role}_${type_code} PRIVATE Threads::Threads rt)
+        if(NOT CHAT_CONSOLE_ONLY)
+            target_compile_definitions(${role}_${type_code} PRIVATE CHAT_WITH_QT=1)
+            target_link_libraries(${role}_${type_code} PRIVATE ${CHAT_QT_WIDGETS})
+        endif()
+    endforeach()
+endforeach()
+
+add_executable(test_chat "${CMAKE_SOURCE_DIR}/tests/test_chat.cpp")
+add_executable(stress_chat "${CMAKE_SOURCE_DIR}/tests/stress_chat.cpp")
+add_executable(test_protocol "${CMAKE_SOURCE_DIR}/tests/test_protocol.cpp" "${CMAKE_SOURCE_DIR}/src/protocol.cpp")
+foreach(test_target IN ITEMS test_chat stress_chat test_protocol)
+    target_include_directories(${test_target} PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/tests")
+    target_compile_options(${test_target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_link_libraries(${test_target} PRIVATE Threads::Threads)
+endforeach()
+
+if(NOT CHAT_CONSOLE_ONLY)
+    add_executable(test_gui "${CMAKE_SOURCE_DIR}/tests/test_gui.cpp"
+                            "${CMAKE_SOURCE_DIR}/src/gui.cpp"
+                            "${CMAKE_SOURCE_DIR}/src/protocol.cpp")
+    target_include_directories(test_gui PRIVATE "${CMAKE_SOURCE_DIR}/src")
+    target_compile_options(test_gui PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_link_libraries(test_gui PRIVATE ${CHAT_QT_WIDGETS} ${CHAT_QT_TEST} Threads::Threads)
+endif()
+
+enable_testing()
+add_test(NAME chat_integration COMMAND test_chat)
+add_test(NAME chat_stress COMMAND stress_chat)
+add_test(NAME chat_protocol COMMAND test_protocol)
+if(NOT CHAT_CONSOLE_ONLY)
+    add_test(NAME chat_gui COMMAND test_gui)
+    set_tests_properties(chat_gui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

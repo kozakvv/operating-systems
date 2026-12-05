@@ -1,0 +1,11 @@
+.chat-build/
+/build/
+/host_mq
+/client_mq
+/host_fifo
+/client_fifo
+/host_sock
+/client_sock
+*.log
+/test_chat
+/stress_chat
