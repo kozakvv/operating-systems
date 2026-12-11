@@ -1,10 +1,10 @@
 .PHONY: all test clean
 
 all:
-	+./build.sh
+	+bash ./build.sh
 
 test:
-	+./build.sh --test
+	+bash ./build.sh --test
 
 clean:
 	rm -f -- host_*
